@@ -114,6 +114,12 @@ body.light-theme .metric:nth-child(2):before{background:var(--green)}.light-them
 body.light-theme .add-employee{background:#f7fafc;border-color:#dfe6ed}.light-theme .att-row{border-color:#dfe6ed;background:#fff}.light-theme .att-role{color:#8a97a8}.light-theme .foot{border-color:#edf0f4;color:var(--muted)}
 body.light-theme .close{color:#66758a}.light-theme .modal-bg{background:#10182b99}
 
+
+.operational-item{border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;background:var(--white)}
+.operational-item h4{margin:0 0 8px}.op-question{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--border)}
+.op-answers{display:flex;gap:6px}.op-answers button,.admin-row button{padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg)}
+.op-answers .chosen{background:var(--green);color:#fff}.op-reason{grid-column:1/-1;width:100%;padding:8px;border:1px solid var(--border);border-radius:7px}
+.op-save{margin-top:10px}.admin-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border)}.admin-row input,.admin-row select{padding:8px;border:1px solid var(--border);border-radius:7px}
 </style>
 </head>
 <body>
@@ -170,6 +176,7 @@ body.light-theme .close{color:#66758a}.light-theme .modal-bg{background:#10182b9
       <div class="stats"><span class="badge ag">Activos <b id="act">0</b></span><span class="badge ar">Inactivos <b id="ina">0</b></span></div>
       <button class="load primary" onclick="openAttendance()">Cargar asistencia</button>
     </div>
+    <section class="checks" id="operationalPanel"><h3>Controles especiales</h3><div id="operationalRounds"></div></section>
     <div class="filters">
       <b>Turno:</b><select id="shiftFilter" onchange="changeShift(this.value)"></select>
       <b>Ronda:</b><select id="roundFilter" onchange="selectRound(this.value)"></select>
@@ -215,7 +222,8 @@ body.light-theme .close{color:#66758a}.light-theme .modal-bg{background:#10182b9
     <div class="metric card expired-metric"><small>Rondas vencidas</small><b id="mExpired">0</b></div>
   </div>
   <div class="superbox controller-average"><div><b id="expiredAverage">—</b><small> promedio de rondas vencidas</small></div><div id="expiredAverageNote"><small>Seleccioná un controlador para calcular su promedio.</small></div></div>
-  <div class="superbox supertable"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Ronda</th><th>Hora real</th><th>Estado ronda</th><th>Empleado</th><th>Estado</th><th>Tarea</th><th>Observación</th><th>Quitado</th><th>Controlador</th></tr></thead><tbody id="supRows"></tbody></table><div id="supPagination" style="display:flex;justify-content:center;align-items:center;gap:10px;padding:16px;flex-wrap:wrap"></div></div>
+  <div class="supbox card" style="padding:14px"><h3>Administración</h3><p>Gestión de operarios y tareas (solo Supervisor).</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="secondary" onclick="openAdmin('employees')">Administrar operarios</button><button class="secondary" onclick="openAdmin('tasks')">Administrar tareas</button></div><div id="adminPanel" class="hidden" style="margin-top:14px"></div></div>
+  <div class="superbox supertable"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Ronda</th><th>Hora real</th><th>Estado ronda</th><th>Empleado</th><th>Estado</th><th>Tarea</th><th>Observación</th><th>Quitado</th><th>Responsable / controlador real</th></tr></thead><tbody id="supRows"></tbody></table><div id="supPagination" style="display:flex;justify-content:center;align-items:center;gap:10px;padding:16px;flex-wrap:wrap"></div></div>
 </div>
 </section>
 
@@ -249,6 +257,7 @@ const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 let user=null,profile=null,shifts=[],rounds=[],employees=[],tasks=[],alarmTimer=null;
 let state={date:new Date().toISOString().slice(0,10),shiftId:null,roundId:null};
+let operationalChecks=[],adminType=null;
 let shiftAttendance=[],activityMap=new Map(),checks=null,closure=null,supervisorRows=[],supervisorExpiredRows=[],supervisorControllerRows=[],saving=Promise.resolve(),roundStatuses=new Map(),supervisorStatusMap=new Map(),supervisorPage=1;
 const SUPERVISOR_PAGE_SIZE=30;
 
@@ -264,6 +273,48 @@ function morningShift(){return [...shifts].sort((a,b)=>((a.sort_order??0)-(b.sor
 function isAfternoonShift(shiftId){
   const sh=shifts.find(s=>s.id===shiftId);const ordered=[...shifts].sort((a,b)=>((a.sort_order??0)-(b.sort_order??0)));
   return /vespertino|tarde|afternoon|turno\s*2/i.test(String(sh?.name||"")) || ordered[1]?.id===shiftId;
+}
+
+function defaultControllerForShift(shiftId){return isAfternoonShift(shiftId)?"Maximiliano Alvarez":"Pablo Cardozo";}
+function operationalSchedule(date=state.date){
+ const sat=isSaturdayDate(date),morning=morningShift(),afternoon=[...shifts].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0))[1],out=[];
+ if(sat){if(morning)out.push({type:"opening",shift_id:morning.id,time:"08:20",title:"Apertura"});if(morning)out.push({type:"warehouse_status",shift_id:morning.id,time:"13:30",title:"Estado general del depósito"});if(morning)out.push({type:"shift_close",shift_id:morning.id,time:"15:00",title:"Cierre de turno"});}
+ else{if(morning)out.push({type:"opening",shift_id:morning.id,time:"06:30",title:"Apertura"});if(afternoon)out.push({type:"warehouse_status",shift_id:afternoon.id,time:"19:00",title:"Estado general del depósito"});if(afternoon)out.push({type:"shift_close",shift_id:afternoon.id,time:"21:00",title:"Cierre de turno"});}
+ return out;
+}
+const operationalQuestions={
+ opening:[["warehouse_condition","Estado general del depósito","OK","No OK"],["truck_verification","Verificación de volquetas en la app","Sí","No"]],
+ warehouse_status:[["destripe_ordered","¿El destripe está ordenado?","Sí","No"],["trucks_clean","¿Las volquetas están limpias?","Sí","No"],["loading_area_clean","¿El sector de carga está limpio y despejado?","Sí","No"]],
+ shift_close:[["tasks_registered","Registro de tareas realizadas","OK","No OK"],["pending_tasks_reviewed","Repaso de tareas pendientes para el siguiente turno","Sí","No"],["truck_loads_in_app","Carga de volquetas en la app","Sí","No"]]
+};
+async function loadOperationalChecks(){const q=await sb.from("operational_round_checks").select("*").eq("control_date",state.date);if(q.error){operationalChecks=[];return}operationalChecks=q.data||[];}
+function renderOperationalRounds(){
+ const panel=$("operationalPanel"),host=$("operationalRounds");if(!panel||!host)return;
+ const scheduled=operationalSchedule().filter(x=>x.shift_id===state.shiftId);panel.classList.toggle("hidden",!scheduled.length);
+ host.innerHTML=scheduled.map(item=>{
+  const rec=operationalChecks.find(x=>x.round_type===item.type),answers=rec?.responses||{},done=rec?.completed===true;
+  return `<div class="operational-item"><h4>${esc(item.time)} · ${esc(item.title)} <small>Responsable: ${esc(rec?.assigned_controller_name||defaultControllerForShift(item.shift_id))}</small></h4>${done?'<span class="sup-status done">Finalizada</span>':""}
+  ${operationalQuestions[item.type].map(([key,label,yes,no])=>`<div class="op-question"><span>${esc(label)}</span><div class="op-answers"><button ${done?"disabled":""} class="${answers[key]===true?"chosen":""}" onclick="setOperationalAnswer('${item.type}','${key}',true)">${yes}</button><button ${done?"disabled":""} class="${answers[key]===false?"chosen":""}" onclick="setOperationalAnswer('${item.type}','${key}',false)">${no}</button></div>${answers[key]===false&&!done?`<textarea class="op-reason" id="reason_${item.type}_${key}" placeholder="Obligatorio: explicar el motivo">${esc(answers[key+"_reason"]||"")}</textarea>`:""}</div>`).join("")}
+  ${!done?`<button class="primary op-save" onclick="finishOperational('${item.type}')">Finalizar control</button>`:`<small>Realizó: ${esc(rec?.controller_name||"—")} · ${esc(rec?.completed_at?formatTime(rec.completed_at):"")}</small>`}</div>`;
+ }).join("");
+}
+async function setOperationalAnswer(type,key,value){
+ const item=operationalSchedule().find(x=>x.type===type&&x.shift_id===state.shiftId);if(!item)return;
+ const rec=operationalChecks.find(x=>x.round_type===type),responses={...(rec?.responses||{}),[key]:value};
+ const payload={control_date:state.date,shift_id:item.shift_id,round_type:type,scheduled_time:item.time,assigned_controller_name:rec?.assigned_controller_name||defaultControllerForShift(item.shift_id),responses,updated_at:new Date().toISOString()};
+ const q=await sb.from("operational_round_checks").upsert(payload,{onConflict:"control_date,round_type"}).select().single();if(q.error)return fail(q.error);
+ operationalChecks=operationalChecks.filter(x=>x.round_type!==type).concat(q.data);renderOperationalRounds();
+}
+async function finishOperational(type){
+ const item=operationalSchedule().find(x=>x.type===type&&x.shift_id===state.shiftId);if(!item)return;
+ const rec=operationalChecks.find(x=>x.round_type===type),responses={...(rec?.responses||{})};
+ for(const [key] of operationalQuestions[type]){
+  if(typeof responses[key]!=="boolean"){toast("Completá todas las respuestas antes de finalizar.");return}
+  if(responses[key]===false){const reason=$("reason_"+type+"_"+key)?.value?.trim()||responses[key+"_reason"]||"";if(!reason){toast("Cada respuesta No / No OK requiere una explicación.");return}responses[key+"_reason"]=reason;}
+ }
+ const payload={control_date:state.date,shift_id:item.shift_id,round_type:type,scheduled_time:item.time,assigned_controller_name:rec?.assigned_controller_name||defaultControllerForShift(item.shift_id),controller_id:user.id,controller_name:profile?.full_name||user.email,responses,completed:true,completed_at:new Date().toISOString(),updated_at:new Date().toISOString()};
+ const q=await sb.from("operational_round_checks").upsert(payload,{onConflict:"control_date,round_type"}).select().single();if(q.error)return fail(q.error);
+ operationalChecks=operationalChecks.filter(x=>x.round_type!==type).concat(q.data);renderOperationalRounds();toast("Control finalizado.");
 }
 function scheduledRoundTime(r,date=state.date){
   if(!r)return "";
@@ -415,7 +466,7 @@ async function loadData(){
     if(morning)state.shiftId=morning.id;
   }
   const rs=roundsForShift();if(!state.roundId||!rs.some(r=>r.id===state.roundId))state.roundId=rs[0]?.id;
-  await loadShiftAttendance();await loadActivity();await loadRoundStatuses();await loadChecks();await loadClosure();renderSelectors();render();
+  await loadShiftAttendance();await loadActivity();await loadRoundStatuses();await loadChecks();await loadClosure();await loadOperationalChecks();renderSelectors();render();
 }
 
 async function loadShiftAttendance(){
@@ -506,7 +557,7 @@ function roundExpired(r=currentRound()){
 function roundDeadlineText(r=currentRound()){const d=roundDeadline(r);return d?d.toLocaleTimeString("es-UY",{hour:"2-digit",minute:"2-digit"}):""}
 
 function render(){
-  renderRounds();
+  renderRounds();renderOperationalRounds();
   const currentMap=activityMap.get(state.roundId)||new Map(), visible=visibleEmployees();
   const locked=checks?.completed===true||roundExpired();
   $("rows").innerHTML=visible.map(e=>{
@@ -773,13 +824,27 @@ async function loadSupervisor(){
       const st=statusMap.get(`${date}|${r.shift_id}|${r.id}`);
       if(deadline<now&&!st?.completed){
         const matching=rows.find(x=>x.control_date===date&&x.shift_id===r.shift_id&&x.round_id===r.id);
-        const cname=st?.controller_name||matching?.controller_name||"Sin controlador";
+        const cname=st?.controller_name||matching?.controller_name||defaultControllerForShift(r.shift_id);
         if(!controller||cname===controller)expired.push({date,shift_id:r.shift_id,round_id:r.id,time:t,controller_name:cname,deadline:deadline.toISOString()});
       }
     }
   }
+  const opq=await sb.from("operational_round_checks").select("*").gte("control_date",from).lte("control_date",to);
+  if(opq.error){fail(opq.error);return}
+  const opRows=opq.data||[];
+  for(const date of dates){
+    for(const item of operationalSchedule(date)){
+      if(shift&&item.shift_id!==shift)continue;
+      const deadline=new Date(`${date}T${item.time}:00`);deadline.setMinutes(deadline.getMinutes()+30);
+      const rec=opRows.find(x=>x.control_date===date&&x.round_type===item.type);
+      if(deadline<now&&!rec?.completed){
+        const cname=rec?.assigned_controller_name||defaultControllerForShift(item.shift_id);
+        if(!controller||controller===cname)expired.push({date,shift_id:item.shift_id,round_id:null,time:item.time,controller_name:cname,deadline:deadline.toISOString(),special_title:item.title});
+      }
+    }
+  }
   supervisorExpiredRows=expired;
-  const controllerNames=[...new Set([...rows.map(x=>x.controller_name),...expired.map(x=>x.controller_name)].filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b)));
+  const controllerNames=[...new Set([...rows.map(x=>x.controller_name),...opRows.map(x=>x.controller_name),...expired.map(x=>x.controller_name)].filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b)));
   const currentController=$("supController")?.value||"";
   if($("supController"))$("supController").innerHTML='<option value="">Todos</option>'+controllerNames.map(c=>`<option value="${esc(c)}" ${c===currentController?"selected":""}>${esc(c)}</option>`).join("");
 
@@ -803,7 +868,7 @@ function renderSupervisorPage(){
     const actual=st?.completed_at?formatTime(st.completed_at):"—";
     return `<tr><td>${esc(x.control_date)}</td><td>${esc(s?.name||"")}</td><td>${scheduledRoundTime(r,x.control_date)}</td><td>${esc(actual)}</td><td><span class="sup-status done">Finalizada/registrada</span></td><td>${esc(e?.full_name||x.employee_id)}</td><td>${x.removed_from_round?"Quitado":x.present===true?"Activo":x.present===false?"Inactivo":"Sin definir"}</td><td>${esc(t?.name||"")}</td><td>${esc(x.observation||"")}</td><td>${x.removed_from_round?"Sí":"No"}</td><td>${esc(x.controller_name||"")}</td></tr>`;
   });
-  const expiredRows=supervisorExpiredRows.map(x=>`<tr class="expired-row"><td>${esc(x.date)}</td><td>${esc(shifts.find(s=>s.id===x.shift_id)?.name||"")}</td><td>${esc(x.time)}</td><td>—</td><td><span class="expired-badge">⏰ VENCIDA · límite ${new Date(x.deadline).toLocaleTimeString("es-UY",{hour:"2-digit",minute:"2-digit"})}</span></td><td>—</td><td>—</td><td>—</td><td>Ronda no finalizada</td><td>—</td><td>${esc(x.controller_name)}</td></tr>`);
+  const expiredRows=supervisorExpiredRows.map(x=>`<tr class="expired-row"><td>${esc(x.date)}</td><td>${esc(shifts.find(s=>s.id===x.shift_id)?.name||"")}</td><td>${esc(x.time)}</td><td>—</td><td><span class="expired-badge">⏰ VENCIDA · límite ${new Date(x.deadline).toLocaleTimeString("es-UY",{hour:"2-digit",minute:"2-digit"})}</span></td><td>—</td><td>—</td><td>—</td><td>${esc(x.special_title||"Ronda no finalizada")}</td><td>—</td><td>${esc(x.controller_name)} (responsable)</td></tr>`);
   $("supRows").innerHTML=expiredRows.concat(normalRows).join("");
   $("supPagination").innerHTML=`<button class="secondary" onclick="changeSupervisorPage(-1)" ${supervisorPage<=1?"disabled":""}>← Anterior</button><span>Página ${supervisorPage} de ${totalPages}</span><button class="secondary" onclick="changeSupervisorPage(1)" ${supervisorPage>=totalPages?"disabled":""}>Siguiente →</button>`;
 }
@@ -815,6 +880,26 @@ function changeSupervisorPage(direction){
   renderSupervisorPage();
 }
 
+
+async function openAdmin(type){
+ adminType=type;const box=$("adminPanel");box.classList.remove("hidden");const table=type==="employees"?"employees":"tasks",title=type==="employees"?"Operarios":"Tareas";
+ const q=await sb.from(table).select("*").order(type==="employees"?"full_name":"name");if(q.error)return fail(q.error);
+ const rows=q.data||[],cols=type==="employees"?["full_name","position"]:["name"];
+ box.innerHTML=`<h3>${title}</h3><div class="admin-row">${cols.map(c=>`<input id="adminNew_${c}" placeholder="${c==="full_name"?"Nombre y apellido":c==="position"?"Cargo":"Nombre de tarea"}">`).join("")}<button class="primary" onclick="saveAdminNew('${type}')">Agregar</button></div>`+
+ rows.map(x=>`<div class="admin-row"><input id="admin_${x.id}_name" value="${esc(type==="employees"?x.full_name:x.name)}">${type==="employees"?`<select id="admin_${x.id}_position">${["Operario","Limpieza","Chofer"].map(v=>`<option ${x.position===v?"selected":""}>${v}</option>`).join("")}</select>`:""}<span>${x.active===false?"Inactivo":"Activo"}</span><button onclick="saveAdminEdit('${type}','${x.id}')">Guardar</button><button onclick="toggleAdminActive('${type}','${x.id}',${x.active===false})">${x.active===false?"Activar":"Desactivar"}</button></div>`).join("");
+}
+async function saveAdminNew(type){
+ const table=type==="employees"?"employees":"tasks",payload=type==="employees"?{full_name:$("adminNew_full_name").value.trim(),position:$("adminNew_position").value||"Operario",active:true}:{name:$("adminNew_name").value.trim(),active:true};
+ if(!Object.values(payload).some(v=>typeof v==="string"&&v)){toast("Ingresá un nombre.");return}
+ const q=await sb.from(table).insert(payload);if(q.error)return fail(q.error);await loadData();await openAdmin(type);toast("Registro agregado.");
+}
+async function saveAdminEdit(type,id){
+ const table=type==="employees"?"employees":"tasks",payload=type==="employees"?{full_name:$("admin_"+id+"_name").value.trim(),position:$("admin_"+id+"_position").value}:{name:$("admin_"+id+"_name").value.trim()};
+ const q=await sb.from(table).update(payload).eq("id",id);if(q.error)return fail(q.error);await loadData();await openAdmin(type);toast("Cambios guardados.");
+}
+async function toggleAdminActive(type,id,active){
+ const table=type==="employees"?"employees":"tasks",q=await sb.from(table).update({active}).eq("id",id);if(q.error)return fail(q.error);await loadData();await openAdmin(type);toast(active?"Registro activado.":"Registro desactivado; se conserva el historial.");
+}
 function exportCSV(){
   const header=["Fecha","Turno","Ronda","Estado ronda","Empleado","Estado","Tarea","Observación","Quitado","Controlador"];
   const lines=[header,...supervisorRows.map(x=>{
