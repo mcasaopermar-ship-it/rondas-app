@@ -116,7 +116,7 @@ body.light-theme .close{color:#66758a}.light-theme .modal-bg{background:#10182b9
 
 
 .operational-item{border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;background:var(--white)}
-.operational-item h4{margin:0 0 8px}.op-question{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--border)}
+.operational-item h4{margin:0 0 8px}.round.special .num{background:#245b88}.special-head{margin-top:10px;border-top:1px solid var(--border)}\n.op-question{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--border)}
 .op-answers{display:flex;gap:6px}.op-answers button,.admin-row button{padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg)}
 .op-answers .chosen{background:var(--green);color:#fff}.op-reason{grid-column:1/-1;width:100%;padding:8px;border:1px solid var(--border);border-radius:7px}
 .op-save{margin-top:10px}.admin-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border)}.admin-row input,.admin-row select{padding:8px;border:1px solid var(--border);border-radius:7px}
@@ -256,7 +256,7 @@ const SUPERVISOR_CODE="3449.";
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 let user=null,profile=null,shifts=[],rounds=[],employees=[],tasks=[],alarmTimer=null;
-let state={date:new Date().toISOString().slice(0,10),shiftId:null,roundId:null};
+let state={date:new Date().toISOString().slice(0,10),shiftId:null,roundId:null,operationalType:null};
 let operationalChecks=[],adminType=null;
 let shiftAttendance=[],activityMap=new Map(),checks=null,closure=null,supervisorRows=[],supervisorExpiredRows=[],supervisorControllerRows=[],saving=Promise.resolve(),roundStatuses=new Map(),supervisorStatusMap=new Map(),supervisorPage=1;
 const SUPERVISOR_PAGE_SIZE=30;
@@ -288,15 +288,16 @@ const operationalQuestions={
  shift_close:[["tasks_registered","Registro de tareas realizadas","OK","No OK"],["pending_tasks_reviewed","Repaso de tareas pendientes para el siguiente turno","Sí","No"],["truck_loads_in_app","Carga de volquetas en la app","Sí","No"]]
 };
 async function loadOperationalChecks(){const q=await sb.from("operational_round_checks").select("*").eq("control_date",state.date);if(q.error){operationalChecks=[];return}operationalChecks=q.data||[];}
+function selectOperationalRound(type){state.operationalType=type;state.roundId=null;render();}
 function renderOperationalRounds(){
  const panel=$("operationalPanel"),host=$("operationalRounds");if(!panel||!host)return;
- const scheduled=operationalSchedule().filter(x=>x.shift_id===state.shiftId);panel.classList.toggle("hidden",!scheduled.length);
- host.innerHTML=scheduled.map(item=>{
-  const rec=operationalChecks.find(x=>x.round_type===item.type),answers=rec?.responses||{},done=rec?.completed===true;
-  return `<div class="operational-item"><h4>${esc(item.time)} · ${esc(item.title)} <small>Responsable: ${esc(rec?.assigned_controller_name||defaultControllerForShift(item.shift_id))}</small></h4>${done?'<span class="sup-status done">Finalizada</span>':""}
-  ${operationalQuestions[item.type].map(([key,label,yes,no])=>`<div class="op-question"><span>${esc(label)}</span><div class="op-answers"><button ${done?"disabled":""} class="${answers[key]===true?"chosen":""}" onclick="setOperationalAnswer('${item.type}','${key}',true)">${yes}</button><button ${done?"disabled":""} class="${answers[key]===false?"chosen":""}" onclick="setOperationalAnswer('${item.type}','${key}',false)">${no}</button></div>${answers[key]===false&&!done?`<textarea class="op-reason" id="reason_${item.type}_${key}" placeholder="Obligatorio: explicar el motivo">${esc(answers[key+"_reason"]||"")}</textarea>`:""}</div>`).join("")}
-  ${!done?`<button class="primary op-save" onclick="finishOperational('${item.type}')">Finalizar control</button>`:`<small>Realizó: ${esc(rec?.controller_name||"—")} · ${esc(rec?.completed_at?formatTime(rec.completed_at):"")}</small>`}</div>`;
- }).join("");
+ const item=operationalSchedule().find(x=>x.shift_id===state.shiftId&&x.type===state.operationalType);
+ panel.classList.toggle("hidden",!item);
+ if(!item){host.innerHTML="";return}
+ const rec=operationalChecks.find(x=>x.round_type===item.type),answers=rec?.responses||{},done=rec?.completed===true;
+ host.innerHTML=`<div class="operational-item"><h4>${esc(item.time)} · ${esc(item.title)} <small>Responsable: ${esc(rec?.assigned_controller_name||defaultControllerForShift(item.shift_id))}</small></h4>${done?'<span class="sup-status done">Finalizada</span>':""}
+ ${operationalQuestions[item.type].map(([key,label,yes,no])=>`<div class="op-question"><span>${esc(label)}</span><div class="op-answers"><button ${done?"disabled":""} class="${answers[key]===true?"chosen":""}" onclick="setOperationalAnswer('${item.type}','${key}',true)">${yes}</button><button ${done?"disabled":""} class="${answers[key]===false?"chosen":""}" onclick="setOperationalAnswer('${item.type}','${key}',false)">${no}</button></div>${answers[key]===false&&!done?`<textarea class="op-reason" id="reason_${item.type}_${key}" placeholder="Obligatorio: explicar el motivo">${esc(answers[key+"_reason"]||"")}</textarea>`:""}</div>`).join("")}
+ ${!done?`<button class="primary op-save" onclick="finishOperational('${item.type}')">Finalizar control</button>`:`<small>Realizó: ${esc(rec?.controller_name||"—")} · ${esc(rec?.completed_at?formatTime(rec.completed_at):"")}</small>`}</div>`;
 }
 async function setOperationalAnswer(type,key,value){
  const item=operationalSchedule().find(x=>x.type===type&&x.shift_id===state.shiftId);if(!item)return;
@@ -558,6 +559,15 @@ function roundDeadlineText(r=currentRound()){const d=roundDeadline(r);return d?d
 
 function render(){
   renderRounds();renderOperationalRounds();
+  const specialMode=!!state.operationalType;
+  document.querySelector(".mainhead .sub").textContent=specialMode?"Control especial del depósito.":"Asistencia y actividad de la ronda.";
+  $("title").textContent=specialMode?(operationalSchedule().find(x=>x.type===state.operationalType)?.title||"Ronda especial"):`Ronda ${currentRound()?.time?.slice(0,5)||""} · ${shifts.find(x=>x.id===state.shiftId)?.name||""}`;
+  document.querySelector(".mainhead .stats").classList.toggle("hidden",specialMode);
+  document.querySelector(".mainhead .load").classList.toggle("hidden",specialMode);
+  document.querySelector(".filters").classList.toggle("hidden",specialMode);
+  document.querySelector(".tablewrap").classList.toggle("hidden",specialMode);
+  $("checkRows").parentElement.classList.toggle("hidden",specialMode);
+  document.querySelector(".finishbar").classList.toggle("hidden",specialMode);
   const currentMap=activityMap.get(state.roundId)||new Map(), visible=visibleEmployees();
   const locked=checks?.completed===true||roundExpired();
   $("rows").innerHTML=visible.map(e=>{
@@ -584,16 +594,20 @@ function render(){
 }
 
 function renderRounds(){
-  const rs=roundsForShift();
-  $("rounds").innerHTML=rs.map((r,i)=>{
-    const done=roundStatusDone(r.id);
-    const deadline=new Date(`${state.date}T${scheduledRoundTime(r,state.date)}:00`);deadline.setMinutes(deadline.getMinutes()+30);
-    const expired=!done&&deadline<new Date();
-    const current=!done&&!expired&&r.id===state.roundId;
-    const status=done?"finalizada":expired?"vencida":current?"actual":"pendiente";
-    const label=done?"Finalizada":expired?"Ronda vencida":current?"Ronda actual":"Pendiente";
-    const doneRow=roundStatuses.get(r.id); const actualTime=doneRow?.completed_at?formatTime(doneRow.completed_at):""; return `<div class="round ${r.id===state.roundId?"sel":""} ${status}" onclick="selectRound('${r.id}')"><div class="num">${i+1}</div><div class="round-info"><b>${String(r.time||"").slice(0,5)}</b><div class="rmeta"><span class="status-dot"></span>${label}</div>${actualTime?`<span class="actual-time">✓ realizada ${actualTime}</span>`:""}</div></div>`;
-  }).join("");
+ const rs=roundsForShift(),special=operationalSchedule().filter(x=>x.shift_id===state.shiftId);
+ const regular=rs.map((r,i)=>{
+  const done=roundStatusDone(r.id),deadline=new Date(`${state.date}T${scheduledRoundTime(r,state.date)}:00`);deadline.setMinutes(deadline.getMinutes()+30);
+  const expired=!done&&deadline<new Date(),current=!done&&!expired&&r.id===state.roundId&&!state.operationalType;
+  const status=done?"finalizada":expired?"vencida":current?"actual":"pendiente",label=done?"Finalizada":expired?"Ronda vencida":current?"Ronda actual":"Pendiente";
+  const doneRow=roundStatuses.get(r.id),actualTime=doneRow?.completed_at?formatTime(doneRow.completed_at):"";
+  return `<div class="round ${r.id===state.roundId&&!state.operationalType?"sel":""} ${status}" onclick="selectRound('${r.id}')"><div class="num">${i+1}</div><div class="round-info"><b>${String(r.time||"").slice(0,5)}</b><div class="rmeta"><span class="status-dot"></span>${label}</div>${actualTime?`<span class="actual-time">✓ realizada ${actualTime}</span>`:""}</div></div>`;
+ }).join("");
+ const extra=special.map((item,i)=>{
+  const rec=operationalChecks.find(x=>x.round_type===item.type),done=rec?.completed===true,deadline=new Date(`${state.date}T${item.time}:00`);deadline.setMinutes(deadline.getMinutes()+30);
+  const expired=!done&&deadline<new Date(),active=state.operationalType===item.type,status=done?"finalizada":expired?"vencida":active?"actual":"pendiente",label=done?"Finalizada":expired?"Ronda vencida":active?"Ronda actual":"Pendiente";
+  return `<div class="round special ${active?"sel":""} ${status}" onclick="selectOperationalRound('${item.type}')"><div class="num">${rs.length+i+1}</div><div class="round-info"><b>${esc(item.time)} · ${esc(item.title)}</b><div class="rmeta"><span class="status-dot"></span>${label}</div>${rec?.controller_name?`<span class="actual-time">✓ ${esc(rec.controller_name)}</span>`:""}</div></div>`;
+ }).join("");
+ $("rounds").innerHTML=regular+(special.length?`<div class="sidehead special-head">Rondas especiales / depósito</div>${extra}`:"");
 }
 function roundStatusDone(id){
   return roundStatuses.get(id)?.completed===true;
@@ -776,9 +790,9 @@ async function changeShift(id){
     const morning=morningShift();
     if(!morning || id!==morning.id){toast("Los sábados solo está disponible el Turno Matutino.");return}
   }
-  state.shiftId=id;state.roundId=roundsForShift().sort(orderRounds)[0]?.id;await loadShiftAttendance();await loadActivity();await loadRoundStatuses();await loadChecks();await loadClosure();renderSelectors();render()
+  state.shiftId=id;state.operationalType=null;state.roundId=roundsForShift().sort(orderRounds)[0]?.id;await loadShiftAttendance();await loadActivity();await loadRoundStatuses();await loadChecks();await loadClosure();renderSelectors();render()
 }
-async function selectRound(id){state.roundId=id;await loadActivity();await loadRoundStatuses();await loadChecks();renderSelectors();render()}
+async function selectRound(id){state.operationalType=null;state.roundId=id;await loadActivity();await loadRoundStatuses();await loadChecks();renderSelectors();render()}
 async function changeDate(v){
   state.date=v;
   if(isSaturdayDate(state.date)){
