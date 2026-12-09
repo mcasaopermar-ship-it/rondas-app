@@ -222,7 +222,7 @@ body.light-theme .close{color:#66758a}.light-theme .modal-bg{background:#10182b9
     <div class="metric card expired-metric"><small>Rondas vencidas</small><b id="mExpired">0</b></div>
   </div>
   <div class="superbox controller-average"><div><b id="expiredAverage">—</b><small> promedio de rondas vencidas</small></div><div id="expiredAverageNote"><small>Seleccioná un controlador para calcular su promedio.</small></div></div>
-  <div class="supbox card" style="padding:14px"><h3>Administración</h3><p>Gestión de operarios y tareas (solo Supervisor).</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="secondary" onclick="openAdmin('employees')">Administrar operarios</button><button class="secondary" onclick="openAdmin('tasks')">Administrar tareas</button></div><div id="adminPanel" class="hidden" style="margin-top:14px"></div></div>
+  <div class="supbox card" style="padding:14px"><h3>Administración</h3><p>Gestión de operarios y tareas (solo Supervisor).</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="secondary" onclick="openAdmin('employees')">Administrar operarios</button><button class="secondary" onclick="openAdmin('tasks')">Administrar tareas</button><button class="secondary" onclick="openAdmin('controllers')">Controladores y responsables</button></div><div id="adminPanel" class="hidden" style="margin-top:14px"></div></div>
   <div class="superbox supertable"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Ronda</th><th>Hora real</th><th>Estado ronda</th><th>Empleado</th><th>Estado</th><th>Tarea</th><th>Observación</th><th>Quitado</th><th>Responsable / controlador real</th></tr></thead><tbody id="supRows"></tbody></table><div id="supPagination" style="display:flex;justify-content:center;align-items:center;gap:10px;padding:16px;flex-wrap:wrap"></div></div>
 </div>
 </section>
@@ -257,7 +257,7 @@ const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 let user=null,profile=null,shifts=[],rounds=[],employees=[],tasks=[],alarmTimer=null;
 let state={date:new Date().toISOString().slice(0,10),shiftId:null,roundId:null,operationalType:null};
-let operationalChecks=[],adminType=null;
+let operationalChecks=[],adminType=null,roundControllers=[],shiftControllerAssignments=[];
 let shiftAttendance=[],activityMap=new Map(),checks=null,closure=null,supervisorRows=[],supervisorExpiredRows=[],supervisorControllerRows=[],saving=Promise.resolve(),roundStatuses=new Map(),supervisorStatusMap=new Map(),supervisorPage=1;
 const SUPERVISOR_PAGE_SIZE=30;
 
@@ -275,7 +275,12 @@ function isAfternoonShift(shiftId){
   return /vespertino|tarde|afternoon|turno\s*2/i.test(String(sh?.name||"")) || ordered[1]?.id===shiftId;
 }
 
-function defaultControllerForShift(shiftId){return isAfternoonShift(shiftId)?"Maximiliano Alvarez":"Pablo Cardozo";}
+function defaultControllerForShift(shiftId){
+ const assignment=shiftControllerAssignments.find(x=>x.shift_id===shiftId);
+ const selected=roundControllers.find(x=>x.id===assignment?.controller_id&&x.active!==false);
+ if(selected?.name)return selected.name;
+ return isAfternoonShift(shiftId)?"Maximiliano Alvarez":"Pablo Cardozo";
+}
 function operationalSchedule(date=state.date){
  const sat=isSaturdayDate(date),morning=morningShift(),afternoon=[...shifts].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0))[1],out=[];
  if(sat){if(morning)out.push({type:"opening",shift_id:morning.id,time:"08:20",title:"Apertura"});if(morning)out.push({type:"warehouse_status",shift_id:morning.id,time:"13:30",title:"Estado general del depósito"});if(morning)out.push({type:"shift_close",shift_id:morning.id,time:"15:00",title:"Cierre de turno"});}
@@ -283,7 +288,7 @@ function operationalSchedule(date=state.date){
  return out;
 }
 const operationalQuestions={
- opening:[["warehouse_condition","Estado general del depósito","OK","No OK"],["truck_verification","Verificación de volquetas en la app","Sí","No"]],
+ opening:[["destripe_ordered","Destripe ordenado","Sí","No"],["trucks_clean","Volquetas limpias","Sí","No"],["loading_area_clean","Sector de carga limpio y despejado","Sí","No"],["truck_verification","Verificación de volquetas en la App","Sí","No"]],
  warehouse_status:[["destripe_ordered","¿El destripe está ordenado?","Sí","No"],["trucks_clean","¿Las volquetas están limpias?","Sí","No"],["loading_area_clean","¿El sector de carga está limpio y despejado?","Sí","No"]],
  shift_close:[["tasks_registered","Registro de tareas realizadas","OK","No OK"],["pending_tasks_reviewed","Repaso de tareas pendientes para el siguiente turno","Sí","No"],["truck_loads_in_app","Carga de volquetas en la app","Sí","No"]]
 };
@@ -456,11 +461,17 @@ async function start(mode){
   }
 }
 
+async function loadRoundControllerSettings(){
+ const [c,a]=await Promise.all([sb.from("round_controllers").select("*").order("name"),sb.from("shift_controller_assignments").select("*")]);
+ roundControllers=c.error?[]:(c.data||[]);shiftControllerAssignments=a.error?[]:(a.data||[]);
+}
+
 async function loadData(){
   let a=await sb.from("shifts").select("*").eq("active",true).order("sort_order");if(a.error)return fail(a.error);shifts=a.data||[];
   let b=await sb.from("rounds").select("*").eq("active",true).order("sort_order");if(b.error)return fail(b.error);rounds=b.data||[];
   let c=await sb.from("employees").select("*").eq("active",true).order("full_name");if(c.error)return fail(c.error);employees=c.data||[];
   let d=await sb.from("tasks").select("*").eq("active",true).order("name");if(d.error)return fail(d.error);tasks=d.data||[];
+  await loadRoundControllerSettings();
   if(!state.shiftId)state.shiftId=shifts[0]?.id;
   if(isSaturdayDate(state.date)){
     const morning=morningShift();
@@ -896,13 +907,25 @@ function changeSupervisorPage(direction){
 
 
 async function openAdmin(type){
- adminType=type;const box=$("adminPanel");box.classList.remove("hidden");const table=type==="employees"?"employees":"tasks",title=type==="employees"?"Operarios":"Tareas";
+ adminType=type;const box=$("adminPanel");box.classList.remove("hidden");
+ if(type==="controllers"){
+  await loadRoundControllerSettings();
+  const assignments=shifts.map(sh=>{const a=shiftControllerAssignments.find(x=>x.shift_id===sh.id);return `<div class="admin-row"><b>${esc(sh.name)} · Responsable</b><select id="assign_${sh.id}"><option value="">Sin asignar</option>${roundControllers.filter(c=>c.active!==false).map(c=>`<option value="${c.id}" ${a?.controller_id===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select><button class="primary" onclick="saveShiftController('${sh.id}')">Guardar</button></div>`}).join("");
+  box.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3>Controladores y responsables por turno</h3><button class="secondary" onclick="closeAdmin()">Cerrar administración ✕</button></div><h4>Agregar controlador</h4><div class="admin-row"><input id="adminNew_controller" placeholder="Nombre del controlador"><button class="primary" onclick="saveControllerNew()">Agregar</button></div><h4>Responsable asignado a cada turno</h4>${assignments}<h4>Controladores disponibles</h4>${roundControllers.map(c=>`<div class="admin-row"><input id="controller_${c.id}" value="${esc(c.name)}"><span>${c.active===false?"Inactivo":"Activo"}</span><button onclick="saveControllerEdit('${c.id}')">Guardar</button><button class="secondary" onclick="toggleController('${c.id}',${c.active===false})">${c.active===false?"Activar":"Desactivar"}</button></div>`).join("")}`;
+  return;
+ }
+ const table=type==="employees"?"employees":"tasks",title=type==="employees"?"Operarios":"Tareas";
  const q=await sb.from(table).select("*").order(type==="employees"?"full_name":"name");if(q.error)return fail(q.error);
  const rows=q.data||[];
  const addFields=type==="employees"?`<input id="adminNew_full_name" placeholder="Nombre y apellido"><select id="adminNew_position">${["Operario","Limpieza","Chofer"].map(v=>`<option>${v}</option>`).join("")}</select>`:`<input id="adminNew_name" placeholder="Nombre de tarea">`;
  box.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3>${title}</h3><button class="secondary" onclick="closeAdmin()">Cerrar administración ✕</button></div><div class="admin-row">${addFields}<button class="primary" onclick="saveAdminNew('${type}')">Agregar</button></div>`+
  rows.map(x=>`<div class="admin-row"><input id="admin_${x.id}_name" value="${esc(type==="employees"?x.full_name:x.name)}">${type==="employees"?`<select id="admin_${x.id}_position">${["Operario","Limpieza","Chofer"].map(v=>`<option ${x.position===v?"selected":""}>${v}</option>`).join("")}</select>`:""}<span>${x.active===false?"Inactivo":"Activo"}</span><button onclick="saveAdminEdit('${type}','${x.id}')">Guardar</button>${type==="employees"?`<button class="${x.active===false?"primary":"secondary"}" onclick="toggleAdminActive('${type}','${x.id}',${x.active===false})">${x.active===false?"Restaurar":"Eliminar"}</button>`:`<button onclick="toggleAdminActive('${type}','${x.id}',${x.active===false})">${x.active===false?"Activar":"Desactivar"}</button>`}</div>`).join("");
 }
+async function saveControllerNew(){const name=$("adminNew_controller").value.trim();if(!name){toast("Ingresá un nombre.");return}const q=await sb.from("round_controllers").insert({name,active:true});if(q.error)return fail(q.error);await openAdmin("controllers");toast("Controlador agregado.")}
+async function saveControllerEdit(id){const name=$("controller_"+id).value.trim();if(!name){toast("Ingresá un nombre.");return}const q=await sb.from("round_controllers").update({name}).eq("id",id);if(q.error)return fail(q.error);await openAdmin("controllers");toast("Controlador actualizado.")}
+async function toggleController(id,active){const q=await sb.from("round_controllers").update({active}).eq("id",id);if(q.error)return fail(q.error);await loadRoundControllerSettings();await openAdmin("controllers");toast(active?"Controlador activado.":"Controlador desactivado.")}
+async function saveShiftController(shiftId){const controllerId=$("assign_"+shiftId).value;const existing=shiftControllerAssignments.find(x=>x.shift_id===shiftId);let q;if(!controllerId){if(existing)q=await sb.from("shift_controller_assignments").delete().eq("shift_id",shiftId);else return} else if(existing)q=await sb.from("shift_controller_assignments").update({controller_id:controllerId}).eq("shift_id",shiftId);else q=await sb.from("shift_controller_assignments").insert({shift_id:shiftId,controller_id:controllerId});if(q?.error)return fail(q.error);await loadRoundControllerSettings();await openAdmin("controllers");toast("Responsable del turno actualizado.")}
+
 function closeAdmin(){adminType=null;const box=$("adminPanel");box.classList.add("hidden");box.innerHTML="";}
 
 async function saveAdminNew(type){
