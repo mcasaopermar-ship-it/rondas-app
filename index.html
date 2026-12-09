@@ -116,7 +116,7 @@ body.light-theme .close{color:#66758a}.light-theme .modal-bg{background:#10182b9
 
 
 .operational-item{border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;background:var(--white)}
-.operational-item h4{margin:0 0 8px}.round.special .num{background:#245b88}.special-head{margin-top:10px;border-top:1px solid var(--border)}\n.op-question{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--border)}
+.operational-item h4{margin:0 0 8px}.round.special .num{background:inherit;color:inherit}.round.special.actual .num{background:#6b531f;color:#fff}.round.special.finalizada .num{background:#173b33;color:#69e0ba}.round.special.vencida .num{background:#6b252c;color:#fff}.special-head{margin-top:10px;border-top:1px solid var(--border)}\n.op-question{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--border)}
 .op-answers{display:flex;gap:6px}.op-answers button,.admin-row button{padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg)}
 .op-answers .chosen{background:var(--green);color:#fff}.op-reason{grid-column:1/-1;width:100%;padding:8px;border:1px solid var(--border);border-radius:7px}
 .op-save{margin-top:10px}.admin-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border)}.admin-row input,.admin-row select{padding:8px;border:1px solid var(--border);border-radius:7px}
@@ -898,10 +898,13 @@ function changeSupervisorPage(direction){
 async function openAdmin(type){
  adminType=type;const box=$("adminPanel");box.classList.remove("hidden");const table=type==="employees"?"employees":"tasks",title=type==="employees"?"Operarios":"Tareas";
  const q=await sb.from(table).select("*").order(type==="employees"?"full_name":"name");if(q.error)return fail(q.error);
- const rows=q.data||[],cols=type==="employees"?["full_name","position"]:["name"];
- box.innerHTML=`<h3>${title}</h3><div class="admin-row">${cols.map(c=>`<input id="adminNew_${c}" placeholder="${c==="full_name"?"Nombre y apellido":c==="position"?"Cargo":"Nombre de tarea"}">`).join("")}<button class="primary" onclick="saveAdminNew('${type}')">Agregar</button></div>`+
- rows.map(x=>`<div class="admin-row"><input id="admin_${x.id}_name" value="${esc(type==="employees"?x.full_name:x.name)}">${type==="employees"?`<select id="admin_${x.id}_position">${["Operario","Limpieza","Chofer"].map(v=>`<option ${x.position===v?"selected":""}>${v}</option>`).join("")}</select>`:""}<span>${x.active===false?"Inactivo":"Activo"}</span><button onclick="saveAdminEdit('${type}','${x.id}')">Guardar</button><button onclick="toggleAdminActive('${type}','${x.id}',${x.active===false})">${x.active===false?"Activar":"Desactivar"}</button></div>`).join("");
+ const rows=q.data||[];
+ const addFields=type==="employees"?`<input id="adminNew_full_name" placeholder="Nombre y apellido"><select id="adminNew_position">${["Operario","Limpieza","Chofer"].map(v=>`<option>${v}</option>`).join("")}</select>`:`<input id="adminNew_name" placeholder="Nombre de tarea">`;
+ box.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3>${title}</h3><button class="secondary" onclick="closeAdmin()">Cerrar administración ✕</button></div><div class="admin-row">${addFields}<button class="primary" onclick="saveAdminNew('${type}')">Agregar</button></div>`+
+ rows.map(x=>`<div class="admin-row"><input id="admin_${x.id}_name" value="${esc(type==="employees"?x.full_name:x.name)}">${type==="employees"?`<select id="admin_${x.id}_position">${["Operario","Limpieza","Chofer"].map(v=>`<option ${x.position===v?"selected":""}>${v}</option>`).join("")}</select>`:""}<span>${x.active===false?"Inactivo":"Activo"}</span><button onclick="saveAdminEdit('${type}','${x.id}')">Guardar</button>${type==="employees"?`<button class="${x.active===false?"primary":"secondary"}" onclick="toggleAdminActive('${type}','${x.id}',${x.active===false})">${x.active===false?"Restaurar":"Eliminar"}</button>`:`<button onclick="toggleAdminActive('${type}','${x.id}',${x.active===false})">${x.active===false?"Activar":"Desactivar"}</button>`}</div>`).join("");
 }
+function closeAdmin(){adminType=null;const box=$("adminPanel");box.classList.add("hidden");box.innerHTML="";}
+
 async function saveAdminNew(type){
  const table=type==="employees"?"employees":"tasks",payload=type==="employees"?{full_name:$("adminNew_full_name").value.trim(),position:$("adminNew_position").value||"Operario",active:true}:{name:$("adminNew_name").value.trim(),active:true};
  if(!Object.values(payload).some(v=>typeof v==="string"&&v)){toast("Ingresá un nombre.");return}
@@ -912,7 +915,8 @@ async function saveAdminEdit(type,id){
  const q=await sb.from(table).update(payload).eq("id",id);if(q.error)return fail(q.error);await loadData();await openAdmin(type);toast("Cambios guardados.");
 }
 async function toggleAdminActive(type,id,active){
- const table=type==="employees"?"employees":"tasks",q=await sb.from(table).update({active}).eq("id",id);if(q.error)return fail(q.error);await loadData();await openAdmin(type);toast(active?"Registro activado.":"Registro desactivado; se conserva el historial.");
+ if(type==="employees"&&!active&&!confirm("¿Eliminar este operario de la lista activa? Se conservará su historial de rondas."))return;
+ const table=type==="employees"?"employees":"tasks",q=await sb.from(table).update({active}).eq("id",id);if(q.error)return fail(q.error);await loadData();await openAdmin(type);toast(type==="employees"?(active?"Operario restaurado.":"Operario eliminado de la lista activa; se conserva el historial."):(active?"Registro activado.":"Registro desactivado."));
 }
 function exportCSV(){
   const header=["Fecha","Turno","Ronda","Estado ronda","Empleado","Estado","Tarea","Observación","Quitado","Controlador"];
